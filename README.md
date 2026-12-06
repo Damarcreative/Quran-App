@@ -110,33 +110,61 @@ lib/
 
 ## Getting Started
 
+### Tested Environment & Toolchain Versions
+
+| Component                   | Tested Version / Requirement | Notes                                                        |
+| --------------------------- | ---------------------------- | ------------------------------------------------------------ |
+| **Flutter SDK**             | `3.47.9` (Stable)            | Bundled with Dart `3.13.7`                                   |
+| **Java (JDK)**              | **OpenJDK 17** (`17.0.x`)    | **Required.** Newer JDKs (21 / 27) are incompatible with AGP |
+| **Android SDK**             | Platform `36`                | Build-Tools `36.0.0`, tested on Android 14 (API 34, `arm64`) |
+| **Gradle Wrapper**          | `8.14.0`                     | Configured in `android/gradle/wrapper/gradle-wrapper.properties` |
+| **Android Gradle Plugin**   | `8.11.1`                     | Configured in `android/settings.gradle`                      |
+| **Kotlin Gradle Plugin**    | `2.2.20`                     | Configured in `android/settings.gradle`                      |
+
 ### Prerequisites
 
-- Flutter SDK (latest stable channel)
-- Java JDK 17 or later
-- Android Studio or Visual Studio Code
-- Xcode (for iOS development, macOS only)
+- **Flutter SDK** `3.47.x` (Stable channel)
+- **Java OpenJDK 17** (ensure `java -version` outputs `17.x` before building)
+- **Android SDK** (API 36) with Android Studio or Visual Studio Code
+- **Xcode** (for iOS development, macOS only)
 
 ### Installation
 
-1. Clone the repository
+1. Verify active JDK version
+
+   ```bash
+   java -version
+   ```
+   *(Ensure OpenJDK 17 is active. On Arch Linux, switch via `sudo archlinux-java set java-17-openjdk` if needed.)*
+
+2. Clone the repository
 
    ```bash
    git clone https://github.com/Damarcreative/Quran-App.git
    cd Quran-App
    ```
 
-2. Install dependencies
+3. Clean cache and install dependencies
 
    ```bash
+   flutter clean
    flutter pub get
    ```
 
-3. Run the application
+4. Run the application
 
    ```bash
-   flutter run
+   flutter run --android-skip-build-dependency-validation
    ```
+
+### Troubleshooting
+
+- **Gradle Daemon Crash / Out of Memory (OOM):**
+  `android/gradle.properties` is pre-configured with `-Xmx2048m -XX:MaxMetaspaceSize=768m` and `org.gradle.workers.max=2` so debug builds run reliably on machines with 8 GB RAM.
+- **`INSTALL_FAILED_UPDATE_INCOMPATIBLE` on Device:**
+  If you previously installed a release build signed with a different keystore, uninstall the existing `com.damarcreative.quran` package from your device first (`adb uninstall --user 0 com.damarcreative.quran`).
+- **`flutter pub get` Hangs on Download:**
+  On some Linux network configurations, IPv6 routing delays `pub.dev` downloads. Temporarily disable IPv6 (`sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1`) and re-run `flutter pub get`.
 
 
 ## Building for Production
@@ -184,3 +212,4 @@ This project is licensed under the MIT License. See the [LICENSE](LICENSE) file 
 ---
 
 Copyright (c) 2026 Damar Jati. All rights reserved.
+````[cite: 2]
