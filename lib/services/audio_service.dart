@@ -1,14 +1,20 @@
 import 'dart:io';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:just_audio/just_audio.dart';
+import 'package:audio_service/audio_service.dart' as background;
+import 'package:just_audio_background/just_audio_background.dart';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:synchronized/synchronized.dart';
 import '../models/surah.dart';
 import '../services/api_service.dart';
 import '../services/murotal_download_service.dart';
 import '../services/widget_service.dart';
+import 'quran_audio_duration_service.dart';
+import 'quran_audio_handler.dart';
 
 enum RepeatMode { none, autoNext, repeatOne }
 
@@ -45,6 +51,12 @@ class AudioService extends ChangeNotifier {
   List<int> _customSurahSequence = [];
 
   ConcatenatingAudioSource? _playlist;
+  bool _notificationPermissionRequested = false;
+  QuranAudioHandler? _backgroundHandler;
+  QuranAudioDurationService? _durationService;
+  Uri? _mediaArtworkUri;
+
+  static const String _qariName = 'Mishary Rashid Alafasy';
 
   Surah? get currentSurah => _currentSurah;
   int get currentAyah => _currentAyah;
@@ -128,76 +140,103 @@ class AudioService extends ChangeNotifier {
     }
   }
 
-  void playNextSurah() {
-    if (_currentSurah == null) return;
+  void playNextSurah() => _queueSurahPlayback(1);
 
-    final direction = _surahOrder == SurahOrder.ascending ? 1 : -1;
+  void playPrevSurah() => _queueSurahPlayback(-1);
 
-    int baseSurah = _pendingSurahTarget ?? _currentSurah!.number;
-    int nextNum = -1;
+  int? _adjacentSurahNumber(int playbackDirection) {
+    final currentNumber = _pendingSurahTarget ?? _currentSurah?.number;
+    if (currentNumber == null) return null;
 
+    final direction =
+        playbackDirection * (_surahOrder == SurahOrder.ascending ? 1 : -1);
     if (_customSurahSequence.isNotEmpty) {
-      final currentIndex = _customSurahSequence.indexOf(baseSurah);
-      if (currentIndex != -1) {
-        final nextIndex = currentIndex + direction;
-        if (nextIndex >= 0 && nextIndex < _customSurahSequence.length) {
-          nextNum = _customSurahSequence[nextIndex];
-        }
+      final currentIndex = _customSurahSequence.indexOf(currentNumber);
+      final targetIndex = currentIndex + direction;
+      if (currentIndex == -1 ||
+          targetIndex < 0 ||
+          targetIndex >= _customSurahSequence.length) {
+        return null;
       }
-    } else {
-      nextNum = baseSurah + direction;
+      return _customSurahSequence[targetIndex];
     }
 
-    if (nextNum != -1 && nextNum >= 1 && nextNum <= 114) {
-      _pendingSurahTarget = nextNum;
+    final targetNumber = currentNumber + direction;
+    return targetNumber >= 1 && targetNumber <= 114 ? targetNumber : null;
+  }
 
-      _debounceTimer?.cancel();
-      _debounceTimer = Timer(const Duration(milliseconds: 500), () {
-        // Increased to 500ms for better usability
-        final target = _pendingSurahTarget;
-        _pendingSurahTarget = null;
-        if (target != null) {
-          _loadAndPlaySurah(target);
-        }
-      });
+  void _queueSurahPlayback(int playbackDirection) {
+    final target = _adjacentSurahNumber(playbackDirection);
+    if (target == null) return;
+
+    _pendingSurahTarget = target;
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 500), () {
+      final nextTarget = _pendingSurahTarget;
+      _pendingSurahTarget = null;
+      if (nextTarget != null) _loadAndPlaySurah(nextTarget);
+    });
+  }
+
+  Future<void> _playAdjacentSurah(int playbackDirection) async {
+    final target = _adjacentSurahNumber(playbackDirection);
+    if (target == null) return;
+
+    _debounceTimer?.cancel();
+    _pendingSurahTarget = null;
+    await _loadAndPlaySurah(target);
+  }
+
+  Future<void> initializeBackgroundPlayback() async {
+    if (_backgroundHandler != null) return;
+
+    _durationService ??= await QuranAudioDurationService.load();
+    await _prepareMediaArtwork();
+    final handler = QuranAudioHandler(
+      _player,
+      onNextSurah: skipToNextSurah,
+      onPreviousSurah: skipToPreviousSurah,
+    );
+    await background.AudioService.init<QuranAudioHandler>(
+      builder: () => handler,
+      config: const background.AudioServiceConfig(
+        androidNotificationChannelId: 'com.damarcreative.quran.audio',
+        androidNotificationChannelName: 'Quran audio playback',
+        androidNotificationOngoing: true,
+        androidNotificationIcon: 'mipmap/launcher_icon',
+      ),
+    );
+    _backgroundHandler = handler;
+    if (_currentSurah case final surah?) {
+      _publishCurrentSurah(surah);
     }
   }
 
-  void playPrevSurah() {
-    if (_currentSurah == null) return;
+  void _publishCurrentSurah(Surah surah) {
+    _backgroundHandler?.setCurrentSurah(
+      MediaItem(
+        id: 'surah-${surah.number}',
+        title: surah.name,
+        artist: _qariName,
+        artUri: _mediaArtworkUri,
+        duration: _durationService?.durationForTrack(surah.number),
+      ),
+    );
+  }
 
-    // Determine direction
-    final direction = _surahOrder == SurahOrder.ascending ? -1 : 1;
+  Future<void> _prepareMediaArtwork() async {
+    if (_mediaArtworkUri != null) return;
 
-    // Base
-    int baseSurah = _pendingSurahTarget ?? _currentSurah!.number;
-    int prevNum = -1;
-
-    if (_customSurahSequence.isNotEmpty) {
-      final currentIndex = _customSurahSequence.indexOf(baseSurah);
-      if (currentIndex != -1) {
-        final prevIndex = currentIndex + direction;
-        if (prevIndex >= 0 && prevIndex < _customSurahSequence.length) {
-          prevNum = _customSurahSequence[prevIndex];
-        }
-      }
-    } else {
-      prevNum = baseSurah + direction;
+    final directory = await getApplicationSupportDirectory();
+    final artwork = File('${directory.path}/quran_media_artwork.png');
+    if (!await artwork.exists()) {
+      final data = await rootBundle.load('assets/icon_with_background.png');
+      await artwork.writeAsBytes(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        flush: true,
+      );
     }
-
-    // Clamp
-    if (prevNum != -1 && prevNum >= 1 && prevNum <= 114) {
-      _pendingSurahTarget = prevNum;
-
-      _debounceTimer?.cancel();
-      _debounceTimer = Timer(const Duration(milliseconds: 500), () {
-        final target = _pendingSurahTarget;
-        _pendingSurahTarget = null;
-        if (target != null) {
-          _loadAndPlaySurah(target);
-        }
-      });
-    }
+    _mediaArtworkUri = artwork.uri;
   }
 
   Future<void> init() async {
@@ -211,17 +250,29 @@ class AudioService extends ChangeNotifier {
       _isBuffering =
           state.processingState == ProcessingState.buffering ||
           state.processingState == ProcessingState.loading;
-      
+
       notifyListeners();
+    });
+
+    _player.positionStream.listen((position) {
+      _publishPlaybackProgress(position, _player.bufferedPosition);
+    });
+
+    _player.bufferedPositionStream.listen((bufferedPosition) {
+      _publishPlaybackProgress(_player.position, bufferedPosition);
     });
 
     _player.currentIndexStream.listen((index) {
       if (index != null && _playlist != null && index < _playlist!.length) {
         final source = _playlist!.children[index] as UriAudioSource;
-        if (source.tag != null && source.tag is int) {
-          final newAyah = source.tag as int;
-          if (newAyah >= 0 && _currentAyah != newAyah) {
+        if (source.tag is MediaItem) {
+          final newAyah = (source.tag as MediaItem).extras?['ayahNumber'];
+          if (newAyah is int && newAyah >= 0 && _currentAyah != newAyah) {
             _currentAyah = newAyah;
+            _publishPlaybackProgress(
+              _player.position,
+              _player.bufferedPosition,
+            );
             notifyListeners();
             _maintainPlaylistQueue();
           }
@@ -241,10 +292,34 @@ class AudioService extends ChangeNotifier {
     });
   }
 
+  void _publishPlaybackProgress(
+    Duration ayahPosition,
+    Duration ayahBufferedPosition,
+  ) {
+    final surahNumber = _currentSurah?.number;
+    final durationService = _durationService;
+    if (surahNumber == null || durationService == null) return;
+
+    _backgroundHandler?.updateProgress(
+      position: durationService.positionForTrack(
+        surahNumber,
+        _currentAyah,
+        ayahPosition,
+      ),
+      bufferedPosition: durationService.positionForTrack(
+        surahNumber,
+        _currentAyah,
+        ayahBufferedPosition,
+      ),
+    );
+  }
+
   Future<void> playAyah(Surah surah, int ayahNumber) async {
+    await _requestNotificationPermission();
     final int opId = ++_loadingOperationId;
 
     _currentSurah = surah;
+    _publishCurrentSurah(surah);
     _currentAyah = ayahNumber;
     _isChangingTrack = true;
     notifyListeners();
@@ -257,6 +332,7 @@ class AudioService extends ChangeNotifier {
 
     try {
       final List<AudioSource> initialSources = [];
+      var initialIndex = 0;
 
       if (ayahNumber == 1 && surah.number != 1 && surah.number != 9) {
         final bismillahPath = await _getFileWithLock(1, 1, onlyCheck: true);
@@ -265,7 +341,10 @@ class AudioService extends ChangeNotifier {
         final uri = bismillahPath != null
             ? Uri.parse(bismillahPath)
             : Uri.parse('https://damarjati1323.github.io/audio/001-001.mp3');
-        initialSources.add(AudioSource.uri(uri, tag: 0));
+        initialSources.add(_audioSource(uri, surah, 0));
+      } else if (ayahNumber > 1) {
+        initialSources.add(await _resolveAudioSource(surah, ayahNumber - 1));
+        initialIndex = 1;
       }
 
       final targetPath = await _getFileWithLock(
@@ -280,12 +359,12 @@ class AudioService extends ChangeNotifier {
           : Uri.parse(
               'https://damarjati1323.github.io/audio/${surah.number.toString().padLeft(3, '0')}-${ayahNumber.toString().padLeft(3, '0')}.mp3',
             );
-      initialSources.add(AudioSource.uri(targetUri, tag: ayahNumber));
+      initialSources.add(_audioSource(targetUri, surah, ayahNumber));
 
       _playlist = ConcatenatingAudioSource(children: initialSources);
 
       try {
-        await _player.setAudioSource(_playlist!);
+        await _player.setAudioSource(_playlist!, initialIndex: initialIndex);
         _lastAddedAyah = ayahNumber;
       } catch (e) {
         if (e.toString().contains("Platform player") &&
@@ -293,7 +372,7 @@ class AudioService extends ChangeNotifier {
           debugPrint("Player race condition detected in playAyah, retrying...");
           await Future.delayed(const Duration(milliseconds: 100));
           if (opId != _loadingOperationId) return;
-          await _player.setAudioSource(_playlist!);
+          await _player.setAudioSource(_playlist!, initialIndex: initialIndex);
           _lastAddedAyah = ayahNumber;
         } else {
           rethrow;
@@ -368,7 +447,8 @@ class AudioService extends ChangeNotifier {
         final length = _playlist!.length;
         if (length - index <= 2) {
           final lastSource = _playlist!.children.last as UriAudioSource;
-          final lastAyahNum = lastSource.tag as int;
+          final lastAyahNum =
+              (lastSource.tag as MediaItem).extras?['ayahNumber'] as int;
 
           int nextAyahNum = (lastAyahNum == 0) ? 1 : lastAyahNum + 1;
 
@@ -453,6 +533,7 @@ class AudioService extends ChangeNotifier {
   }
 
   Future<void> _loadAndPlaySurah(int number) async {
+    await _requestNotificationPermission();
     final int opId = ++_loadingOperationId;
 
     try {
@@ -471,6 +552,7 @@ class AudioService extends ChangeNotifier {
       );
 
       _currentSurah = nextSurah;
+      _publishCurrentSurah(nextSurah);
       _currentAyah = 1;
       _lastAddedAyah = 0;
       notifyListeners();
@@ -506,7 +588,7 @@ class AudioService extends ChangeNotifier {
         final uri = bismillahPath != null
             ? Uri.parse(bismillahPath)
             : Uri.parse('https://damarjati1323.github.io/audio/001-001.mp3');
-        initialSources.add(AudioSource.uri(uri, tag: 0));
+        initialSources.add(_audioSource(uri, surah, 0));
       }
 
       final ayah1Path = await _getFileWithLock(
@@ -521,7 +603,7 @@ class AudioService extends ChangeNotifier {
           : Uri.parse(
               'https://damarjati1323.github.io/audio/${surah.number.toString().padLeft(3, '0')}-001.mp3',
             );
-      initialSources.add(AudioSource.uri(ayah1Uri, tag: 1));
+      initialSources.add(_audioSource(ayah1Uri, surah, 1));
 
       _playlist = ConcatenatingAudioSource(children: initialSources);
 
@@ -560,14 +642,31 @@ class AudioService extends ChangeNotifier {
   Future<AudioSource> _resolveAudioSource(Surah surah, int ayahNum) async {
     final path = await _getFileWithLock(surah.number, ayahNum, onlyCheck: true);
 
-    if (path != null) {
-      return AudioSource.uri(Uri.parse(path), tag: ayahNum);
-    } else {
-      final fileName =
-          '${surah.number.toString().padLeft(3, '0')}-${ayahNum.toString().padLeft(3, '0')}.mp3';
-      final url = 'https://damarjati1323.github.io/audio/$fileName';
-      return AudioSource.uri(Uri.parse(url), tag: ayahNum);
-    }
+    final fileName =
+        '${surah.number.toString().padLeft(3, '0')}-${ayahNum.toString().padLeft(3, '0')}.mp3';
+    final uri = path != null
+        ? Uri.parse(path)
+        : Uri.parse('https://damarjati1323.github.io/audio/$fileName');
+    return _audioSource(uri, surah, ayahNum);
+  }
+
+  AudioSource _audioSource(Uri uri, Surah surah, int ayahNumber) {
+    return AudioSource.uri(
+      uri,
+      tag: MediaItem(
+        id: '${surah.number}-$ayahNumber',
+        title: surah.name,
+        artist: _qariName,
+        album: 'Ayah $ayahNumber',
+        extras: {'surahNumber': surah.number, 'ayahNumber': ayahNumber},
+      ),
+    );
+  }
+
+  Future<void> _requestNotificationPermission() async {
+    if (_notificationPermissionRequested) return;
+    await Permission.notification.request();
+    _notificationPermissionRequested = true;
   }
 
   Future<void> pause() async {
@@ -575,6 +674,7 @@ class AudioService extends ChangeNotifier {
   }
 
   Future<void> resume() async {
+    await _requestNotificationPermission();
     await _player.play();
   }
 
@@ -583,30 +683,19 @@ class AudioService extends ChangeNotifier {
   }
 
   Future<void> next() async {
-    if (_player.hasNext) {
-      await _player.seekToNext();
-    } else {
-      _handleSurahCompletion();
-    }
+    await skipToNextSurah();
   }
 
   Future<void> skipToNextSurah() async {
-    if (_currentSurah != null) {
-      await _player.stop();
-      playNextSurah();
-    }
+    await _playAdjacentSurah(1);
   }
 
   Future<void> previous() async {
-    if (_player.hasPrevious) {
-      await _player.seekToPrevious();
-    } else {
-      if (_currentSurah != null && _currentAyah > 1) {
-        playAyah(_currentSurah!, _currentAyah - 1);
-      } else {
-        // Prev Surah?
-      }
-    }
+    await skipToPreviousSurah();
+  }
+
+  Future<void> skipToPreviousSurah() async {
+    await _playAdjacentSurah(-1);
   }
 
   Future<void> _prefetch(Surah surah, int startAyah) async {
