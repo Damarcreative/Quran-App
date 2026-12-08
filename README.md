@@ -76,7 +76,6 @@ lib/
     surah.dart                     -- Surah data model
     prayer_times.dart              -- Prayer times data model
   screens/
-    splash_screen.dart             -- Splash screen
     main_screen.dart               -- Main navigation screen
     surah_list_screen.dart         -- Surah list with search
     surah_detail_screen.dart       -- Surah reading view

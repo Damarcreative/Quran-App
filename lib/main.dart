@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'screens/splash_screen.dart';
 import 'screens/main_screen.dart';
 import 'services/audio_service.dart' as app_audio;
 import 'services/settings_service.dart';
@@ -71,7 +70,7 @@ class _MyAppState extends State<MyApp> {
         ),
         useMaterial3: true,
       ),
-      home: const SplashScreen(nextScreen: MainScreen()),
+      home: const MainScreen(),
     );
   }
 }

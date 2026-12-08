@@ -12,7 +12,7 @@ class AboutScreen extends StatefulWidget {
 
 class _AboutScreenState extends State<AboutScreen> {
   final AudioService _audioService = AudioService();
-  final String _appVersion = "3.0.0"; // Hardcoded version
+  final String _appVersion = "3.1.0"; // Hardcoded version
 
   @override
   void initState() {

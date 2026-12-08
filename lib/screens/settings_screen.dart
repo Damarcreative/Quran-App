@@ -20,7 +20,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Map<String, dynamic> _storageInfo = {};
   bool _isLoadingStorage = true;
   bool _isClearing = false;
-  final String _appVersion = "3.0.0";
+  final String _appVersion = "3.1.0";
 
   @override
   void initState() {
@@ -249,16 +249,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
               borderRadius: BorderRadius.zero,
               border: Border.all(color: colorScheme.outline),
             ),
-            child: _buildSettingsTile(
-              title: 'About Developer',
-              subtitle: 'v$_appVersion',
-              icon: Icons.info_outline,
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => const AboutScreen()),
-                );
-              },
+            child: Column(
+              children: [
+                _buildSettingsTile(
+                  title: 'Privacy Policy',
+                  subtitle: 'Read our privacy policy',
+                  icon: Icons.privacy_tip_outlined,
+                  trailing: Icon(
+                    Icons.open_in_new,
+                    color: colorScheme.onSurface.withValues(alpha: 0.5),
+                  ),
+                  onTap: () =>
+                      _launchUrl('https://quran.damarcreative.my.id/privacy/'),
+                ),
+                Divider(height: 1, color: colorScheme.outline),
+                _buildSettingsTile(
+                  title: 'About Developer',
+                  subtitle: 'v$_appVersion',
+                  icon: Icons.info_outline,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const AboutScreen(),
+                      ),
+                    );
+                  },
+                ),
+              ],
             ),
           ),
 
