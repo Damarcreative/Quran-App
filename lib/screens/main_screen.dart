@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'surah_list_screen.dart';
@@ -7,6 +9,8 @@ import 'settings_screen.dart';
 import '../services/audio_service.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/full_player_view.dart';
+import '../services/update_service.dart';
+import '../widgets/update_prompt.dart';
 
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
@@ -19,6 +23,7 @@ class _MainScreenState extends State<MainScreen> {
   int _selectedIndex = 0;
   bool _showFullPlayer = false;
   final AudioService _audioService = AudioService();
+  final UpdateService _updateService = UpdateService();
 
   final List<Widget> _screens = [
     const SurahListScreen(),
@@ -31,6 +36,9 @@ class _MainScreenState extends State<MainScreen> {
   void initState() {
     super.initState();
     _audioService.addListener(_onAudioUpdate);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkForUpdates());
+    });
   }
 
   @override
@@ -41,6 +49,17 @@ class _MainScreenState extends State<MainScreen> {
 
   void _onAudioUpdate() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _checkForUpdates() async {
+    try {
+      final update = await _updateService.checkForUpdate();
+      if (mounted && update != null) {
+        await UpdatePrompt.show(context, update);
+      }
+    } on UpdateCheckException catch (error) {
+      debugPrint('$error');
+    }
   }
 
   void _onItemTapped(int index) {
@@ -80,7 +99,7 @@ class _MainScreenState extends State<MainScreen> {
       );
       return false;
     }
-    
+
     return true; // Allow exit
   }
 

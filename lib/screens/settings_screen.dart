@@ -3,6 +3,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/settings_service.dart';
 import '../services/audio_service.dart';
+import '../services/update_service.dart';
+import '../widgets/update_prompt.dart';
 import 'storage_management_screen.dart';
 import 'about_screen.dart';
 
@@ -20,6 +22,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Map<String, dynamic> _storageInfo = {};
   bool _isLoadingStorage = true;
   bool _isClearing = false;
+  bool _isCheckingUpdate = false;
   final String _appVersion = "3.1.0";
 
   @override
@@ -43,6 +46,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _onAudioChanged() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _checkForUpdates() async {
+    setState(() => _isCheckingUpdate = true);
+    try {
+      final update = await UpdateService().checkForUpdate();
+      if (!mounted) return;
+      if (update == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('You have the latest version.')),
+        );
+      } else {
+        await UpdatePrompt.show(context, update);
+      }
+    } on UpdateCheckException {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not check for updates. Try again later.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isCheckingUpdate = false);
+    }
   }
 
   Future<void> _loadStorageInfo() async {
@@ -251,6 +278,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             child: Column(
               children: [
+                _buildSettingsTile(
+                  title: 'Check for updates',
+                  subtitle: 'Check the latest app version',
+                  icon: Icons.system_update_alt,
+                  trailing: _isCheckingUpdate
+                      ? SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colorScheme.primary,
+                          ),
+                        )
+                      : null,
+                  onTap: _isCheckingUpdate ? null : _checkForUpdates,
+                ),
+                Divider(height: 1, color: colorScheme.outline),
                 _buildSettingsTile(
                   title: 'Privacy Policy',
                   subtitle: 'Read our privacy policy',
